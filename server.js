@@ -7518,6 +7518,22 @@ app.post('/minha-config', exigirLoginEmpresa, exigirGestor, exigirEscopoOferta, 
       return res.json({ ok: true, empresa: { ...EMPRESA_PADRAO, ...novaConfiguracao, ...novaConfiguracao.ofertas[ofertaId] } });
     }
     const novaConfiguracao = { ...configuracaoAtual, ...req.body };
+    // Sem ?oferta, o CRM edita o TOPO. Mas quando a empresa usa Múltiplas ofertas,
+    // o robô aplica a cópia da oferta padrão (aplicarOferta) por cima do topo —
+    // então os campos de produto precisam ir pra ela também, senão o WhatsApp
+    // continua mandando o texto/presente antigo (bug real: Alexandre Claro,
+    // presente "livro" salvo no CRM e robô mandando a "mentoria" antiga).
+    const idPadraoTopo = novaConfiguracao.ofertaAtivaPadrao;
+    if (req.empresaLogin.ofertasHabilitado && idPadraoTopo && novaConfiguracao.ofertas && novaConfiguracao.ofertas[idPadraoTopo]) {
+      const corpoProdutoTopo = {};
+      for (const k of Object.keys(req.body || {})) if (CAMPOS_PRODUTO_OFERTA.has(k)) corpoProdutoTopo[k] = req.body[k];
+      if (Object.keys(corpoProdutoTopo).length) {
+        novaConfiguracao.ofertas = {
+          ...novaConfiguracao.ofertas,
+          [idPadraoTopo]: { ...novaConfiguracao.ofertas[idPadraoTopo], ...corpoProdutoTopo, atualizadoEm: new Date().toISOString() }
+        };
+      }
+    }
 
     await EMPRESAS_COL().doc(req.empresaLogin.id).set({ configuracao: novaConfiguracao }, { merge: true });
     res.json({ ok: true, empresa: novaConfiguracao });
@@ -8839,6 +8855,16 @@ app.post('/minha-config/faixa', exigirLoginEmpresa, exigirGestor, exigirEscopoOf
       configuracao.ofertas[ofertaId] = alvo;
       // Espelha no topo se for a oferta conectada ao WhatsApp.
       if (ofertaId === configuracao.ofertaAtivaPadrao) configuracao[campo] = alvo[campo];
+    } else if (req.empresaLogin.ofertasHabilitado && configuracao.ofertaAtivaPadrao
+      && configuracao.ofertas && configuracao.ofertas[configuracao.ofertaAtivaPadrao]) {
+      // Editou o TOPO (CRM sem ?oferta): copia as faixas pra oferta padrão, que é
+      // a que o robô aplica por cima do topo (ver o mesmo caso no POST /minha-config).
+      const idPadrao = configuracao.ofertaAtivaPadrao;
+      configuracao.ofertas[idPadrao] = {
+        ...configuracao.ofertas[idPadrao],
+        [campo]: configuracao[campo].map(f => ({ ...f })),
+        atualizadoEm: new Date().toISOString()
+      };
     }
     await EMPRESAS_COL().doc(req.empresaLogin.id).set({ configuracao }, { merge: true });
     res.json({ ok: true, faixa });
