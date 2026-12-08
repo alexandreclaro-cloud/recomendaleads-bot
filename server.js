@@ -7735,11 +7735,16 @@ app.get('/minha-config', exigirLoginEmpresa, exigirEscopoOferta, async (req, res
     // o painel precisa dele pra saber que é oficial (ex.: mostrar "Disparo em massa").
     configuracao.whatsappTipo = req.empresaLogin.whatsappTipo || 'zapi';
     configuracao.whatsappTipoAnterior = req.empresaLogin.whatsappTipoAnterior || null;
-    configuracao.evolutionUrl = req.empresaLogin.evolutionUrl || '';
-    configuracao.evolutionInstance = req.empresaLogin.evolutionInstance || '';
-    configuracao.evolutionApikeySalva = !!req.empresaLogin.evolutionApikey;
-    configuracao.evolutionWebhookUrl = req.empresaLogin.evolutionWebhookToken
-      ? `${urlBase(req)}/webhook-evolution/${req.empresaLogin.id}?t=${req.empresaLogin.evolutionWebhookToken}` : '';
+    // Evolution: só quem o dono liberou no /admin recebe esses dados (o quadro
+    // nem aparece pros outros). Nunca devolve a apikey.
+    configuracao.evolutionLiberado = !!req.empresaLogin.evolutionLiberado;
+    if (req.empresaLogin.evolutionLiberado) {
+      configuracao.evolutionUrl = req.empresaLogin.evolutionUrl || '';
+      configuracao.evolutionInstance = req.empresaLogin.evolutionInstance || '';
+      configuracao.evolutionApikeySalva = !!req.empresaLogin.evolutionApikey;
+      configuracao.evolutionWebhookUrl = req.empresaLogin.evolutionWebhookToken
+        ? `${urlBase(req)}/webhook-evolution/${req.empresaLogin.id}?t=${req.empresaLogin.evolutionWebhookToken}` : '';
+    }
     // Monitor de entrega (Oficial) — avisa o próprio cliente se a maioria das
     // mensagens está falhando agora (cobrança travada, template pausado etc.).
     configuracao.entregaMonitor = req.empresaLogin.entregaMonitor || null;
@@ -8471,7 +8476,7 @@ app.post('/minha-whatsapp', exigirLoginEmpresa, exigirGestor, async (req, res) =
 // O corpo do sendText do Evolution muda entre versões. Este teste manda DE VERDADE
 // pela instância do cliente (iFinZap) e devolve a resposta crua + qual formato
 // funcionou, pra a gente construir o canal completo já certo. A apikey vem do painel.
-app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, async (req, res) => {
+app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, exigirEvolutionLiberado, async (req, res) => {
   try {
     let { url, instance, apikey, numero } = req.body || {};
     // Campo vazio = usa o que já está salvo pra esta empresa.
@@ -8518,9 +8523,16 @@ app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, async (req
 });
 
 
+// O Evolution fica ESCONDIDO de todo mundo: só aparece e só funciona no painel
+// das empresas que o dono da plataforma liberou no /admin (evolutionLiberado).
+function exigirEvolutionLiberado(req, res, next) {
+  if (!req.empresaLogin || !req.empresaLogin.evolutionLiberado) return res.status(404).json({ ok: false, erro: 'Não encontrado.' });
+  next();
+}
+
 // Salva as credenciais do Evolution e passa a empresa pro modo 'evolution'.
 // apikey em branco = mantém a já salva. Confere a conexão antes de salvar.
-app.post('/minha-whatsapp/evolution', exigirLoginEmpresa, exigirGestor, exigirUsuarioSemOferta, async (req, res) => {
+app.post('/minha-whatsapp/evolution', exigirLoginEmpresa, exigirGestor, exigirEvolutionLiberado, exigirUsuarioSemOferta, async (req, res) => {
   try {
     const atual = req.empresaLogin || {};
     const url = String((req.body && req.body.url) || atual.evolutionUrl || '').trim().replace(/\/+$/, '');
@@ -8549,7 +8561,7 @@ app.post('/minha-whatsapp/evolution', exigirLoginEmpresa, exigirGestor, exigirUs
 // Aponta o webhook da instância pro RecomendaLeads. ⚠️ O Evolution tem 1 webhook
 // por instância — se a instância também é usada por outro sistema (ex.: o próprio
 // iFinZap), ele deixa de receber as mensagens. Por isso é um botão separado.
-app.post('/minha-whatsapp/evolution/webhook', exigirLoginEmpresa, exigirGestor, exigirUsuarioSemOferta, async (req, res) => {
+app.post('/minha-whatsapp/evolution/webhook', exigirLoginEmpresa, exigirGestor, exigirEvolutionLiberado, exigirUsuarioSemOferta, async (req, res) => {
   try {
     const empresa = await getEmpresaById(req.empresaLogin.id);
     const cfg = evolutionDaEmpresa(empresa);
@@ -8573,7 +8585,7 @@ app.post('/minha-whatsapp/evolution/webhook', exigirLoginEmpresa, exigirGestor, 
 
 // Sai do Evolution e volta pro canal que a empresa usava antes (Oficial/Z-API).
 // Não apaga as credenciais — dá pra religar depois só clicando em salvar.
-app.post('/minha-whatsapp/evolution/desligar', exigirLoginEmpresa, exigirGestor, exigirUsuarioSemOferta, async (req, res) => {
+app.post('/minha-whatsapp/evolution/desligar', exigirLoginEmpresa, exigirGestor, exigirEvolutionLiberado, exigirUsuarioSemOferta, async (req, res) => {
   try {
     const voltarPara = req.empresaLogin.whatsappTipoAnterior || 'zapi';
     await EMPRESAS_COL().doc(req.empresaLogin.id).set({ whatsappTipo: voltarPara }, { merge: true });
@@ -10567,6 +10579,7 @@ app.get('/admin/empresas', exigirAdmin, async (req, res) => {
         assinatura: data.assinatura || null,
         ofertasHabilitado: !!data.ofertasHabilitado,
         demoVendedores: !!data.demoVendedores,
+        evolutionLiberado: !!data.evolutionLiberado,
         relatorioDiarioAtivo: !!(data.configuracao && data.configuracao.relatorioDiarioAtivo),
         relatorioDiarioTelefone: (data.configuracao && data.configuracao.relatorioDiarioTelefone) || null,
         relatorioDiarioHora: (data.configuracao && data.configuracao.relatorioDiarioHora) || null,
@@ -10837,6 +10850,8 @@ app.patch('/admin/empresas/:id', exigirAdmin, async (req, res) => {
     // Marca a empresa de teste/sandbox usada na demonstração pros vendedores
     // (ver POST /admin/demo-cliente/impersonar) — nunca marque um cliente real.
     if (b.demoVendedores !== undefined) upd.demoVendedores = !!b.demoVendedores;
+    // Libera o quadro do Evolution (iFinZap) no painel DESTA empresa — só o dono.
+    if (b.evolutionLiberado !== undefined) upd.evolutionLiberado = !!b.evolutionLiberado;
     if (b.precoMktCentavos !== undefined && b.precoMktCentavos !== '') upd.precoMktCentavos = Math.max(0, parseInt(b.precoMktCentavos, 10) || 0);
     if (b.precoUtilCentavos !== undefined && b.precoUtilCentavos !== '') upd.precoUtilCentavos = Math.max(0, parseInt(b.precoUtilCentavos, 10) || 0);
     // Preço OFICIAL da Meta (conta própria) — só pra ESTIMATIVA mostrada ao cliente.

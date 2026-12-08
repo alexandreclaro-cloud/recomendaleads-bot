@@ -1173,6 +1173,7 @@ function abrirEdicao(id) {
         </div>
         <div class="campo">
           <label style="display:flex;align-items:center;gap:8px;font-size:0.9rem;"><input type="checkbox" id="e_demoVendedores" ${e.demoVendedores ? 'checked' : ''}> 🎬 Usar como demonstração pros Representantes</label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:0.9rem;margin-top:6px;"><input type="checkbox" id="e_evolutionLiberado" ${e.evolutionLiberado ? 'checked' : ''}> 🔌 Mostrar o Evolution (iFinZap) no painel desta empresa <span style="opacity:.7">(só você libera)</span></label>
           <div class="muted" style="font-size:0.76rem;margin-top:4px;">Marque numa empresa de teste/sandbox (não um cliente real). Qualquer Representante logado no painel dele ganha um botão "Mostrar demonstração" que abre o painel dessa empresa, pra usar na apresentação ao prospect.</div>
         </div>
 
@@ -1435,6 +1436,7 @@ async function salvar(id) {
     prepagoAtivo: document.getElementById('e_prepagoAtivo').checked,
     ofertasHabilitado: document.getElementById('e_ofertasHabilitado').checked,
     demoVendedores: document.getElementById('e_demoVendedores').checked,
+    evolutionLiberado: document.getElementById('e_evolutionLiberado').checked,
     relatorioDiarioAtivo: document.getElementById('e_relatorioAtivo').checked,
     relatorioDiarioTelefone: v('e_relatorioTelefone'),
     relatorioDiarioHora: v('e_relatorioHora'),

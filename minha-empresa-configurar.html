@@ -559,7 +559,7 @@
           </div>
 
           <!-- WhatsApp pelo Evolution (iFinZap) -->
-          <div id="evoCard" style="margin-top:16px; background:#ECFEFF; border:1px solid #67E8F9; border-radius:12px; padding:14px;">
+          <div id="evoCard" style="display:none; margin-top:16px; background:#ECFEFF; border:1px solid #67E8F9; border-radius:12px; padding:14px;">
             <div style="font-weight:700; margin-bottom:4px;">🔌 WhatsApp pelo Evolution (iFinZap)</div>
             <div id="evoModoInfo" style="margin:4px 0 8px; font-size:0.84rem;"></div>
             <p class="sub" style="margin:0 0 10px;">Usa um número <b>comum</b> (não oficial) conectado no seu servidor <b>Evolution do iFinZap</b>. Ao salvar, o robô passa a enviar e receber por ele. ⚠️ Número não oficial pode ser bloqueado pelo WhatsApp se mandar muita mensagem.</p>
@@ -2695,6 +2695,10 @@ document.getElementById('cancelarPendentesBtn').addEventListener('click', async 
 // ---- Evolution (iFinZap): salvar, webhook, QR, voltar ----
 function preencherEvolution() {
   const c = configuracaoAtual || {};
+  // Escondido de todo mundo: só aparece se o dono liberou esta empresa no /admin.
+  const card = document.getElementById('evoCard');
+  if (card) card.style.display = c.evolutionLiberado ? 'block' : 'none';
+  if (!c.evolutionLiberado) return;
   const ehEvo = c.whatsappTipo === 'evolution';
   const u = document.getElementById('evoUrl'), i = document.getElementById('evoInstance'), k = document.getElementById('evoApikey');
   if (u && !u.value) u.value = c.evolutionUrl || '';
