@@ -383,6 +383,12 @@ function idMensagemEvolution(r) {
   try { const d = (r && r.data) || {}; return (d.key && d.key.id) || (d.message && d.message.key && d.message.key.id) || d.id || null; }
   catch (e) { return null; }
 }
+// O Evolution só acha o contato com o DDI: "11999998888" volta exists:false e o
+// envio falha. Número brasileiro de 10/11 dígitos sem o 55 ganha o 55 na frente.
+function numeroEvolution(phone) {
+  const d = soDigitos(phone);
+  return ((d.length === 10 || d.length === 11) && !d.startsWith('55')) ? '55' + d : d;
+}
 const _evoFormatoAntigo = {}; // url do servidor → true se ele só aceita o formato v2.0
 async function evoPostComFormato(cfg, rota, novo, antigo) {
   const opts = { headers: evoHeaders(cfg), timeout: 30000 };
@@ -391,19 +397,22 @@ async function evoPostComFormato(cfg, rota, novo, antigo) {
     return await axios.post(evoRota(cfg, rota), novo, opts);
   } catch (e) {
     if (!(e.response && e.response.status === 400)) throw e;
-    // 400 também pode ser "número não existe" — só marca o formato antigo se ELE funcionar.
-    const r = await axios.post(evoRota(cfg, rota), antigo, opts);
+    // 400 por número que não tem WhatsApp (exists:false) não é problema de formato.
+    if (/"exists"\s*:\s*false/.test(JSON.stringify(e.response.data || ''))) throw e;
+    // Só marca o formato antigo se ELE funcionar; senão devolve o erro ORIGINAL.
+    let r;
+    try { r = await axios.post(evoRota(cfg, rota), antigo, opts); } catch (e2) { throw e; }
     _evoFormatoAntigo[cfg.url] = true;
     return r;
   }
 }
 async function evoEnviarTexto(cfg, phone, text) {
-  const number = soDigitos(phone);
+  const number = numeroEvolution(phone);
   return evoPostComFormato(cfg, '/message/sendText', { number, text }, { number, textMessage: { text }, options: {} });
 }
 // mediatype: 'image' | 'video' | 'document'. `media` pode ser URL ou data URI.
 async function evoEnviarMidia(cfg, phone, mediatype, media, caption, fileName) {
-  const number = soDigitos(phone);
+  const number = numeroEvolution(phone);
   const d = dataUriParaBuffer(media);
   const conteudo = d ? d.buffer.toString('base64') : media;
   const extra = {};
@@ -414,7 +423,7 @@ async function evoEnviarMidia(cfg, phone, mediatype, media, caption, fileName) {
     { number, mediaMessage: { mediatype, media: conteudo, caption: caption || '', ...extra }, options: {} });
 }
 async function evoEnviarAudio(cfg, phone, audio) {
-  const number = soDigitos(phone);
+  const number = numeroEvolution(phone);
   const d = dataUriParaBuffer(audio);
   const conteudo = d ? d.buffer.toString('base64') : audio;
   return evoPostComFormato(cfg, '/message/sendWhatsAppAudio', { number, audio: conteudo }, { number, audioMessage: { audio: conteudo }, options: {} });
@@ -900,7 +909,7 @@ const NICHOS_DEMO = {
     nome: 'Barbearia',
     textoLink: 'Olá, quero meu presente da sua barbearia',
     mensagemAgradecimento: 'Olá! 💈 Bem-vindo(a) à demonstração do RecomendaLeads para *Barbearias*. Obrigado por testar! Vou te mostrar como seus clientes recomendam amigos e todos ganham. 🙏',
-    faixasBonus: [{ quantidade: 1, premio: '🎁 *Exemplo de presente:* um combo Corte + Barba de cortesia no seu retorno! 💈', arquivo: null, link: null, texto: '_(É só um exemplo — na sua barbearia você define o prêmio real: desconto, brinde, combo...)_' }],
+    faixasBonus: [{ quantidade: 1, premio: '🎁 Um combo Corte + Barba de cortesia no seu retorno! 💈', arquivo: null, link: null, texto: null }],
     premioRecomendado: 'um Corte + Barba com desconto especial, cortesia de quem te indicou 💈',
     arquivoRecomendado: null, linkRecomendado: null,
     mensagemValidarAmigo: 'Viu como é simples? 😉 É exatamente assim que sua barbearia transforma um cliente em vários. Quer ativar isso no seu negócio?'
@@ -909,7 +918,7 @@ const NICHOS_DEMO = {
     nome: 'Cabeleireiro',
     textoLink: 'Olá, quero meu presente do seu salão',
     mensagemAgradecimento: 'Olá! 💇 Bem-vindo(a) à demonstração do RecomendaLeads para *Cabeleireiros e Salões*. Obrigado por testar! Vou te mostrar como seus clientes recomendam amigos e todos ganham. 🙏',
-    faixasBonus: [{ quantidade: 1, premio: '🎁 *Exemplo de presente:* uma escova ou hidratação de cortesia! 💇', arquivo: null, link: null, texto: '_(É só um exemplo — no seu salão você escolhe o prêmio: desconto, tratamento, brinde...)_' }],
+    faixasBonus: [{ quantidade: 1, premio: '🎁 Uma escova ou hidratação de cortesia! 💇', arquivo: null, link: null, texto: null }],
     premioRecomendado: 'um serviço com desconto especial, cortesia de quem te indicou 💇',
     arquivoRecomendado: null, linkRecomendado: null,
     mensagemValidarAmigo: 'Viu como é simples? 😉 É assim que seu salão faz cada cliente trazer amigas novas. Quer ativar no seu negócio?'
@@ -918,7 +927,7 @@ const NICHOS_DEMO = {
     nome: 'Dentista',
     textoLink: 'Olá, quero meu presente do seu consultório',
     mensagemAgradecimento: 'Olá! 🦷 Bem-vindo(a) à demonstração do RecomendaLeads para *Dentistas e Clínicas Odontológicas*. Obrigado por testar! Vou te mostrar como seus pacientes recomendam amigos e todos ganham. 🙏',
-    faixasBonus: [{ quantidade: 1, premio: '🎁 *Exemplo de presente:* uma limpeza (profilaxia) de cortesia! 🦷', arquivo: null, link: null, texto: '_(É só um exemplo — na sua clínica você define o prêmio: avaliação, desconto, clareamento...)_' }],
+    faixasBonus: [{ quantidade: 1, premio: '🎁 Uma limpeza (profilaxia) de cortesia! 🦷', arquivo: null, link: null, texto: null }],
     premioRecomendado: 'uma avaliação com condição especial, cortesia de quem te indicou 🦷',
     arquivoRecomendado: null, linkRecomendado: null,
     mensagemValidarAmigo: 'Viu como é simples? 😉 É assim que sua clínica transforma pacientes em novas indicações. Quer ativar no seu consultório?'
@@ -927,7 +936,7 @@ const NICHOS_DEMO = {
     nome: 'Clínica de Estética',
     textoLink: 'Olá, quero meu presente da sua clínica',
     mensagemAgradecimento: 'Olá! ✨ Bem-vindo(a) à demonstração do RecomendaLeads para *Clínicas de Estética*. Obrigado por testar! Vou te mostrar como suas clientes recomendam amigas e todas ganham. 🙏',
-    faixasBonus: [{ quantidade: 1, premio: '🎁 *Exemplo de presente:* uma sessão de limpeza de pele de cortesia! ✨', arquivo: null, link: null, texto: '_(É só um exemplo — na sua clínica você escolhe o prêmio: sessão, desconto, kit...)_' }],
+    faixasBonus: [{ quantidade: 1, premio: '🎁 Uma sessão de limpeza de pele de cortesia! ✨', arquivo: null, link: null, texto: null }],
     premioRecomendado: 'uma sessão com condição especial, cortesia de quem te indicou ✨',
     arquivoRecomendado: null, linkRecomendado: null,
     mensagemValidarAmigo: 'Viu como é simples? 😉 É assim que sua clínica faz cada cliente trazer amigas. Quer ativar no seu negócio?'
@@ -975,7 +984,10 @@ function detectarNichoDemo(texto, empresa) {
 function aplicarNicho(empresa, nicho) {
   if (!empresa || !nicho) return empresa;
   const def = NICHOS_DEMO[nicho] || {};
-  const over = (empresa.nichos && empresa.nichos[nicho]) || {};
+  const over = { ...((empresa.nichos && empresa.nichos[nicho]) || {}) };
+  // Nicho salvo com a lista de prêmios VAZIA não pode apagar o prêmio padrão do
+  // nicho (o robô ficaria sem presente pra entregar).
+  if (Array.isArray(over.faixasBonus) && !over.faixasBonus.length) delete over.faixasBonus;
   const merged = { ...empresa, ...def, ...over, id: empresa.id, nichos: empresa.nichos };
   // No DEMO só existe o 1º prêmio — nunca pede "quer liberar o próximo prêmio".
   if (Array.isArray(merged.faixasBonus) && merged.faixasBonus.length > 1) {
@@ -8484,7 +8496,7 @@ app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, exigirEvol
     url = String(url || salvo.evolutionUrl || '').trim().replace(/\/+$/, '');
     instance = String(instance || salvo.evolutionInstance || '').trim();
     apikey = String(apikey || salvo.evolutionApikey || '').trim();
-    const num = soDigitos(numero);
+    const num = numeroEvolution(numero);
     if (!/^https?:\/\//i.test(url) || !instance || !apikey) {
       return res.status(400).json({ ok: false, erro: 'Preencha a URL (com https://), a instância e a apikey.' });
     }
@@ -8500,22 +8512,16 @@ app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, exigirEvol
       out.estadoConexao = (st.data && st.data.instance && st.data.instance.state) || st.data;
     } catch (e) { out.estadoConexao = { erro: e.response?.status || e.message }; }
 
-    // Tenta o formato v2 documentado e, se der erro de formato (400), o alternativo.
-    const formatos = [
-      { nome: 'text (topo)', body: { number: num, text: texto } },
-      { nome: 'textMessage.text', body: { number: num, textMessage: { text: texto } } }
-    ];
-    for (const f of formatos) {
-      try {
-        const r = await axios.post(`${url}/message/sendText/${encodeURIComponent(instance)}`, f.body, { headers, timeout: 12000 });
-        out.formatoUsado = f.nome; out.httpStatus = r.status; out.resposta = r.data; out.aceitou = true;
-        return res.json({ ok: true, resultado: out });
-      } catch (e) {
-        out.ultimoErro = { formato: f.nome, status: e.response?.status || 0, resposta: e.response?.data || e.message };
-        if (e.response?.status && e.response.status !== 400) break; // 401/403/404 não é problema de formato
-      }
+    // Mesmo caminho do robô (evoEnviarTexto): mesmo formato, mesmo 55 automático.
+    try {
+      const r = await evoEnviarTexto({ url, instance, apikey }, num, texto);
+      out.formatoUsado = _evoFormatoAntigo[url] ? 'textMessage.text' : 'text (topo)';
+      out.httpStatus = r.status; out.resposta = r.data; out.aceitou = true;
+    } catch (e) {
+      out.aceitou = false;
+      out.ultimoErro = { status: e.response?.status || 0, resposta: e.response?.data || e.message };
+      if (/"exists"\s*:\s*false/.test(JSON.stringify(e.response?.data || ''))) out.ultimoErro.dica = 'Esse número não tem WhatsApp (confira o DDD).';
     }
-    out.aceitou = false;
     return res.json({ ok: true, resultado: out });
   } catch (err) {
     res.status(500).json({ ok: false, erro: err.message });
