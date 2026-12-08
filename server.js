@@ -988,7 +988,9 @@ function aplicarNicho(empresa, nicho) {
   // Nicho salvo com a lista de prêmios VAZIA não pode apagar o prêmio padrão do
   // nicho (o robô ficaria sem presente pra entregar).
   if (Array.isArray(over.faixasBonus) && !over.faixasBonus.length) delete over.faixasBonus;
-  const merged = { ...empresa, ...def, ...over, id: empresa.id, nichos: empresa.nichos };
+  // nichoDemo: carimbo pra o convite agendado do RECOMENDADO sair com o voucher
+  // do mesmo nicho (ver criarAgendamento / processarAgendamento).
+  const merged = { ...empresa, ...def, ...over, id: empresa.id, nichos: empresa.nichos, nichoDemo: nicho };
   // No DEMO só existe o 1º prêmio — nunca pede "quer liberar o próximo prêmio".
   if (Array.isArray(merged.faixasBonus) && merged.faixasBonus.length > 1) {
     merged.faixasBonus = merged.faixasBonus.slice(0, 1);
@@ -3790,6 +3792,8 @@ async function criarAgendamento({ tipo, executarEm, dados, marcaTempoReferencia 
     // disparo agendado saía sempre com o conteúdo da oferta Padrão, nunca da
     // loja certa (ver aplicarOferta() em processarAgendamento).
     ofertaId: (ctx && ctx.empresa && ctx.empresa.ofertaId) || null,
+    // Demonstração por nicho: o convite ao recomendado usa o voucher do nicho.
+    nicho: (ctx && ctx.empresa && ctx.empresa.nichoDemo) || null,
     dados,
     marcaTempoReferencia: marcaTempoReferencia || null,
     criadoEm: new Date().toISOString()
@@ -4013,6 +4017,7 @@ async function iniciarConversaRecomendado(contato, nomeRecomendador, vendedorNom
     nomeRecomendador: nomeRecomendador,
     vendedorNome: vendedorNome,
     ofertaId: empresa.ofertaId || null,
+    nicho: empresa.nichoDemo || null,
     ultimaMensagemEm: marcaTempo,
     criadoEm: marcaTempo
   });
@@ -12351,6 +12356,9 @@ async function processarAgendamento(agendamento) {
   // quando quem originou o agendamento estava numa loja diferente.
   if (agendamento.ofertaId) {
     empresa = aplicarOferta(empresa, agendamento.ofertaId);
+  }
+  if (agendamento.nicho) {
+    empresa = aplicarNicho(empresa, agendamento.nicho);
   }
 
   const contexto = {
