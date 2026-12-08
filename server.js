@@ -3567,6 +3567,14 @@ async function cancelarConfirmacoesEnvioFull(telefone) {
   } catch (e) { console.error('cancelarConfirmacoesEnvioFull:', e.message); }
 }
 
+// Números de TESTE do Alexandre: testam o fluxo várias vezes, então ficam livres
+// das travas de presente (não-cumulativo) e de recomendado repetido.
+const NUMEROS_TESTE_LIVRES = new Set(['5511913269690', '5511921086635']);
+function ehNumeroTesteLivre(tel) {
+  const d = String(tel || '').replace(/\D/g, '');
+  return NUMEROS_TESTE_LIVRES.has(d) || NUMEROS_TESTE_LIVRES.has('55' + d);
+}
+
 async function finalizarFaixa(telefone, sessao, faixa, empresa, contatosDestaFaixa, excedente) {
   // Pipeline do cliente: recomendou (completou uma faixa) — guarda a lista completa
   // de amigos indicados (sessao.contatos) pra o CRM mostrar todos, mesmo os pendentes.
@@ -3584,7 +3592,9 @@ async function finalizarFaixa(telefone, sessao, faixa, empresa, contatosDestaFai
   // depois da 1ª vez resolvido (entregue na hora ou adiado e já liberado), vira
   // cliente normal pra sempre, sem checar de novo a cada faixa.
   let presenteAdiado = false;
-  if (!sessao.descontoIndicadoTratado) {
+  if (ehNumeroTesteLivre(telefone)) {
+    sessao.premioClienteAdiado = null; // número de teste: sempre recebe na hora
+  } else if (!sessao.descontoIndicadoTratado) {
     sessao.descontoIndicadoTratado = true;
     try {
       const leadsSnap = await LEADS_COL()
@@ -3961,7 +3971,12 @@ async function iniciarConversaRecomendado(contato, nomeRecomendador, vendedorNom
   // confirmação" rodando pra uma sessão que na verdade já tinha disparado antes,
   // só não tinha limpado a flag). Sem essa trava, a pessoa recebia a saudação +
   // prêmio + voucher REPETIDOS.
-  const sessaoRecomendadoJaExiste = await getSessaoRecomendado(contato.telefone);
+  let sessaoRecomendadoJaExiste = await getSessaoRecomendado(contato.telefone);
+  if (sessaoRecomendadoJaExiste && ehNumeroTesteLivre(contato.telefone)) {
+    // Número de teste: recomeça do zero a cada teste.
+    try { await SESSOES_RECOMENDADO_COL().doc(chaveSessao(contato.telefone)).delete(); } catch (e) {}
+    sessaoRecomendadoJaExiste = null;
+  }
   if (sessaoRecomendadoJaExiste) {
     console.log(`[REC-INICIO] ${contato.telefone} já tem sessão de recomendado (etapa=${sessaoRecomendadoJaExiste.etapa}) — não reenvia do zero.`);
     return;
