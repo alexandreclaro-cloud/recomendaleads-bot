@@ -5465,7 +5465,9 @@ async function tratarWebhook(req, res) {
     // "qual loja" quando havia nicho (ver ativasMenu, mais abaixo).
     const ofertaIdSessaoCliente = sessaoExiste ? sessaoExistenteSnap.data().ofertaId : null;
     const ofertaIdSessaoRec = sessaoRecomendado ? sessaoRecomendado.ofertaId : null;
-    const ofertaEfetivaId = nichoDetectado ? null : resolverOfertaSilenciosa(empGatilho, texto, ofertaIdSessaoCliente || ofertaIdSessaoRec);
+    // Nicho vale também quando vem da SESSÃO (conversa em andamento de demo),
+    // senão a oferta padrão sobrepunha o voucher do nicho com o da empresa.
+    const ofertaEfetivaId = nichoEfetivo ? null : resolverOfertaSilenciosa(empGatilho, texto, ofertaIdSessaoCliente || ofertaIdSessaoRec);
     if (ofertaEfetivaId) {
       const ctx = tenantContext.getStore();
       if (ctx) ctx.empresa = aplicarOferta(ctx.empresa, ofertaEfetivaId);
