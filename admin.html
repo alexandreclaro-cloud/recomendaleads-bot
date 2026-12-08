@@ -1023,8 +1023,9 @@ function statusWhatsappPill(e) {
   }
   if (!e.whatsappProvisionado) return '<span class="pill off">Pendente</span>';
   const m = e.whatsappMonitor;
-  if (!m || m.conectado == null) return '<span class="pill">Provisionado</span>';
-  if (m.conectado) return '<span class="pill ok">🟢 Conectado</span>';
+  const sufixoEvo = e.whatsappTipo === 'evolution' ? ' · Evolution' : '';
+  if (!m || m.conectado == null) return `<span class="pill">Provisionado${sufixoEvo}</span>`;
+  if (m.conectado) return `<span class="pill ok">🟢 Conectado${sufixoEvo}</span>`;
   const desde = m.caiuEm ? ` ${tempoDesde(m.caiuEm)}` : '';
   return `<span class="pill" style="background:#FEE2E2;color:#B91C1C;border-color:#FCA5A5">🔴 Caiu${desde}</span>`;
 }
@@ -1228,6 +1229,7 @@ function abrirEdicao(id) {
           <select class="input" id="e_whatsappTipo">
             <option value="zapi" ${(e.whatsappTipo || 'zapi') === 'zapi' ? 'selected' : ''}>Z-API (cliente contrata)</option>
             <option value="oficial" ${e.whatsappTipo === 'oficial' ? 'selected' : ''}>API Oficial da Meta (selo verde)</option>
+            <option value="evolution" ${e.whatsappTipo === 'evolution' ? 'selected' : ''}>Evolution (iFinZap)</option>
           </select>
           ${e.whatsappTipo === 'baileys' ? '<div class="muted" style="font-size:0.76rem;margin-top:4px;color:#B91C1C;">⚠️ Esta empresa ainda está marcada como "QR grátis" (removido do sistema) — troque pra Z-API ou API Oficial e salve.</div>' : ''}
           <div class="muted" style="font-size:0.76rem;margin-top:4px;">No modo "API Oficial", as credenciais (Phone Number ID, Token, etc.) são preenchidas no painel do próprio cliente em <b>WhatsApp → API Oficial</b>.</div>

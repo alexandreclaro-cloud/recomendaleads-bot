@@ -558,23 +558,47 @@
             <div class="hint" style="margin-top:8px;">💡 Pra ver o <b>motivo real da entrega</b>, na Z-API configure o webhook <b>"Ao enviar" (DeliveryCallback)</b> com a <b>mesma URL</b> do webhook "Ao receber" (a que aparece em "Configuração avançada" abaixo). Aí o erro do WhatsApp aparece aqui no teste.</div>
           </div>
 
-          <!-- Teste Evolution (iFinZap) — descobrir o formato da API -->
-          <div style="margin-top:16px; background:#ECFEFF; border:1px solid #67E8F9; border-radius:12px; padding:14px;">
-            <div style="font-weight:700; margin-bottom:4px;">🧪 Testar envio Evolution (iFinZap)</div>
-            <p class="sub" style="margin:0 0 10px;">Teste de envio pela sua instância do <b>Evolution/iFinZap</b>. Mostra o que o servidor respondeu e o estado da conexão. Use um número <b>seu</b> (pra conferir se chegou).</p>
+          <!-- WhatsApp pelo Evolution (iFinZap) -->
+          <div id="evoCard" style="margin-top:16px; background:#ECFEFF; border:1px solid #67E8F9; border-radius:12px; padding:14px;">
+            <div style="font-weight:700; margin-bottom:4px;">🔌 WhatsApp pelo Evolution (iFinZap)</div>
+            <div id="evoModoInfo" style="margin:4px 0 8px; font-size:0.84rem;"></div>
+            <p class="sub" style="margin:0 0 10px;">Usa um número <b>comum</b> (não oficial) conectado no seu servidor <b>Evolution do iFinZap</b>. Ao salvar, o robô passa a enviar e receber por ele. ⚠️ Número não oficial pode ser bloqueado pelo WhatsApp se mandar muita mensagem.</p>
             <label class="label" style="margin-top:4px;">URL do servidor (iFinZap)</label>
             <input class="input" type="text" id="evoUrl" placeholder="https://... (endereço do servidor Evolution/iFinZap)">
             <label class="label">Instância (instance)</label>
             <input class="input" type="text" id="evoInstance" placeholder="nome da instância">
             <label class="label">apikey</label>
-            <input class="input" type="text" id="evoApikey" placeholder="apikey da instância/servidor">
-            <label class="label">Número de teste (com DDD)</label>
-            <div class="row-save" style="align-items:center;">
-              <input class="input" type="text" id="evoNumero" placeholder="Ex: 11999998888" style="flex:1; min-width:200px;">
-              <button class="btn btn-action" id="evoTestarBtn" type="button">Testar envio</button>
+            <input class="input" type="password" id="evoApikey" placeholder="apikey da instância/servidor" autocomplete="off">
+            <div class="row-save" style="flex-wrap:wrap; gap:8px;">
+              <button class="btn btn-action" id="evoSalvarBtn" type="button">Salvar e usar o Evolution</button>
+              <button class="btn btn-secondary" id="evoDesligarBtn" type="button" style="display:none;">Voltar ao canal anterior</button>
+              <span class="status-msg" id="evoStatusMsg"></span>
             </div>
-            <pre id="evoResultado" style="display:none; margin-top:10px; background:#0F172A; color:#E2E8F0; padding:12px; border-radius:8px; font-size:0.78rem; white-space:pre-wrap; word-break:break-word; overflow-x:auto;"></pre>
-            <div class="hint" style="margin-top:8px;">🔒 A apikey não sai daqui pro chat — vai direto do painel pro seu servidor. É só pra descobrir o formato certo e montar o canal completo.</div>
+
+            <div id="evoPosSalvar" style="display:none; margin-top:14px; border-top:1px dashed #67E8F9; padding-top:12px;">
+              <div style="font-weight:700; font-size:0.88rem;">2) Receber mensagens (webhook)</div>
+              <p class="sub" style="margin:4px 0 8px;">O robô só responde se o Evolution avisar o RecomendaLeads de cada mensagem nova. <b>⚠️ Use uma instância só pro RecomendaLeads:</b> o Evolution tem um webhook por instância, então o iFinZap deixa de receber as mensagens dessa instância.</p>
+              <div class="hint" style="word-break:break-all; margin-bottom:8px;">Endereço: <code id="evoWebhookUrl"></code></div>
+              <div class="row-save" style="gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-secondary" id="evoWebhookBtn" type="button">Ligar o webhook nesta instância</button>
+                <button class="btn btn-secondary" id="evoQrBtn" type="button">Mostrar QR Code</button>
+                <span class="status-msg" id="evoWebhookMsg"></span>
+              </div>
+              <div id="evoQrArea" style="display:none; text-align:center; margin-top:12px;">
+                <p class="sub">No celular: <b>WhatsApp</b> → <b>Aparelhos conectados</b> → <b>Conectar aparelho</b>.</p>
+                <img id="evoQrImg" alt="QR Code do WhatsApp" style="width:240px; height:240px; border:1px solid var(--border); border-radius:14px; background:#fff; padding:10px; object-fit:contain;">
+              </div>
+            </div>
+
+            <div style="margin-top:14px; border-top:1px dashed #67E8F9; padding-top:12px;">
+              <div style="font-weight:700; font-size:0.88rem;">🧪 Testar envio</div>
+              <p class="sub" style="margin:4px 0 8px;">Manda uma mensagem de teste pela instância. Campos acima em branco usam o que já está salvo.</p>
+              <div class="row-save" style="align-items:center;">
+                <input class="input" type="text" id="evoNumero" placeholder="Número com DDD (ex: 11999998888)" style="flex:1; min-width:200px;">
+                <button class="btn btn-action" id="evoTestarBtn" type="button">Testar envio</button>
+              </div>
+              <pre id="evoResultado" style="display:none; margin-top:10px; background:#0F172A; color:#E2E8F0; padding:12px; border-radius:8px; font-size:0.78rem; white-space:pre-wrap; word-break:break-word; overflow-x:auto;"></pre>
+            </div>
           </div>
 
           <!-- Não provisionado ainda -->
@@ -2667,6 +2691,106 @@ document.getElementById('cancelarPendentesBtn').addEventListener('click', async 
   finally { btn.disabled = false; }
 });
 
+
+// ---- Evolution (iFinZap): salvar, webhook, QR, voltar ----
+function preencherEvolution() {
+  const c = configuracaoAtual || {};
+  const ehEvo = c.whatsappTipo === 'evolution';
+  const u = document.getElementById('evoUrl'), i = document.getElementById('evoInstance'), k = document.getElementById('evoApikey');
+  if (u && !u.value) u.value = c.evolutionUrl || '';
+  if (i && !i.value) i.value = c.evolutionInstance || '';
+  if (k) k.placeholder = c.evolutionApikeySalva ? 'já salva — preencha só para trocar' : 'apikey da instância/servidor';
+  const info = document.getElementById('evoModoInfo');
+  if (info) {
+    const nomes = { oficial: 'API Oficial', zapi: 'Z-API', evolution: 'Evolution' };
+    info.innerHTML = ehEvo
+      ? '✅ <b>O robô está usando o Evolution</b> neste momento.'
+      : 'Canal em uso agora: <b>' + (nomes[c.whatsappTipo] || 'Z-API') + '</b>. Salve abaixo para trocar para o Evolution.';
+  }
+  const desl = document.getElementById('evoDesligarBtn');
+  if (desl) {
+    desl.style.display = ehEvo ? '' : 'none';
+    const nomes = { oficial: 'API Oficial', zapi: 'Z-API' };
+    desl.textContent = 'Voltar para ' + (nomes[c.whatsappTipoAnterior] || 'Z-API');
+  }
+  const pos = document.getElementById('evoPosSalvar');
+  if (pos) pos.style.display = (ehEvo && c.evolutionWebhookUrl) ? 'block' : 'none';
+  const wurl = document.getElementById('evoWebhookUrl');
+  if (wurl) wurl.textContent = c.evolutionWebhookUrl || '';
+}
+
+document.getElementById('evoSalvarBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('evoSalvarBtn'); const st = document.getElementById('evoStatusMsg');
+  const c = configuracaoAtual || {};
+  if (c.whatsappTipo && c.whatsappTipo !== 'evolution' &&
+      !confirm('O robô vai parar de usar o canal atual e passar a enviar e receber pelo Evolution. Continuar?')) return;
+  btn.disabled = true; st.textContent = 'Conferindo a conexão com o Evolution...'; st.className = 'status-msg';
+  try {
+    const body = {
+      url: (document.getElementById('evoUrl').value || '').trim(),
+      instance: (document.getElementById('evoInstance').value || '').trim(),
+      apikey: (document.getElementById('evoApikey').value || '').trim()
+    };
+    const r = await fetchAutenticado(`${API_BASE}/minha-whatsapp/evolution`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { st.textContent = '❌ ' + (d.erro || 'Não foi possível salvar'); st.className = 'status-msg err'; return; }
+    const anterior = c.whatsappTipo !== 'evolution' ? c.whatsappTipo : c.whatsappTipoAnterior;
+    configuracaoAtual = Object.assign({}, configuracaoAtual, {
+      whatsappTipo: 'evolution', whatsappTipoAnterior: anterior || null,
+      evolutionUrl: body.url || c.evolutionUrl, evolutionInstance: body.instance || c.evolutionInstance,
+      evolutionApikeySalva: true, evolutionWebhookUrl: d.webhookUrl
+    });
+    document.getElementById('evoApikey').value = '';
+    const estados = { open: 'conectada ✅', close: 'desconectada (leia o QR Code)', connecting: 'conectando...' };
+    st.textContent = '✅ Salvo! Instância ' + (estados[d.estado] || d.estado) + '. Agora ligue o webhook abaixo.';
+    st.className = 'status-msg ok';
+    preencherEvolution();
+    atualizarEstadoWhats();
+  } catch (e) { st.textContent = '❌ Erro de conexão'; st.className = 'status-msg err'; }
+  finally { btn.disabled = false; }
+});
+
+document.getElementById('evoWebhookBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('evoWebhookBtn'); const st = document.getElementById('evoWebhookMsg');
+  if (!confirm('Ligar o webhook faz esta instância mandar as mensagens para o RecomendaLeads (o iFinZap deixa de recebê-las). Continuar?')) return;
+  btn.disabled = true; st.textContent = 'Ligando...'; st.className = 'status-msg';
+  try {
+    const r = await fetchAutenticado(`${API_BASE}/minha-whatsapp/evolution/webhook`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { st.textContent = '❌ ' + (d.erro || 'O Evolution recusou'); st.className = 'status-msg err'; return; }
+    st.textContent = '✅ Webhook ligado! Mande uma mensagem de outro número para testar.'; st.className = 'status-msg ok';
+  } catch (e) { st.textContent = '❌ Erro de conexão'; st.className = 'status-msg err'; }
+  finally { btn.disabled = false; }
+});
+
+document.getElementById('evoQrBtn').addEventListener('click', async () => {
+  const st = document.getElementById('evoWebhookMsg'); const area = document.getElementById('evoQrArea'); const img = document.getElementById('evoQrImg');
+  st.textContent = 'Buscando QR Code...'; st.className = 'status-msg';
+  try {
+    const r = await fetchAutenticado(`${API_BASE}/minha-whatsapp/qr`);
+    const d = await r.json();
+    if (d.conectado) { area.style.display = 'none'; st.textContent = '✅ A instância já está conectada — não precisa de QR.'; st.className = 'status-msg ok'; return; }
+    if (d.qr) { img.src = d.qr; area.style.display = 'block'; st.textContent = 'O QR expira rápido — se falhar, clique de novo.'; st.className = 'status-msg'; return; }
+    st.textContent = '❌ ' + (d.erro || 'QR indisponível'); st.className = 'status-msg err';
+  } catch (e) { st.textContent = '❌ Erro de conexão'; st.className = 'status-msg err'; }
+});
+
+document.getElementById('evoDesligarBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('evoDesligarBtn'); const st = document.getElementById('evoStatusMsg');
+  if (!confirm('O robô vai parar de usar o Evolution e voltar ao canal anterior. Continuar?')) return;
+  btn.disabled = true;
+  try {
+    const r = await fetchAutenticado(`${API_BASE}/minha-whatsapp/evolution/desligar`, { method: 'POST' });
+    const d = await r.json();
+    if (!r.ok || !d.ok) { st.textContent = '❌ ' + (d.erro || 'Falhou'); st.className = 'status-msg err'; return; }
+    configuracaoAtual = Object.assign({}, configuracaoAtual, { whatsappTipo: d.whatsappTipo });
+    st.textContent = '✅ Voltou para o canal anterior.'; st.className = 'status-msg ok';
+    preencherEvolution();
+    atualizarEstadoWhats();
+  } catch (e) { st.textContent = '❌ Erro de conexão'; st.className = 'status-msg err'; }
+  finally { btn.disabled = false; }
+});
+
 document.getElementById('evoTestarBtn').addEventListener('click', async () => {
   const btn = document.getElementById('evoTestarBtn');
   const url = (document.getElementById('evoUrl').value || '').trim();
@@ -2675,7 +2799,8 @@ document.getElementById('evoTestarBtn').addEventListener('click', async () => {
   const numero = (document.getElementById('evoNumero').value || '').replace(/\D/g, '');
   const out = document.getElementById('evoResultado');
   out.style.display = 'block';
-  if (!/^https?:\/\//i.test(url) || !instance || !apikey) { out.textContent = 'Preencha a URL (com https://), a instância e a apikey.'; return; }
+  const c0 = configuracaoAtual || {};
+  if (!(url || c0.evolutionUrl) || !(instance || c0.evolutionInstance) || !(apikey || c0.evolutionApikeySalva)) { out.textContent = 'Preencha a URL (com https://), a instância e a apikey.'; return; }
   if (numero.length < 10) { out.textContent = 'Informe um número com DDD (ex: 11999998888).'; return; }
   btn.disabled = true; const rotulo = btn.textContent; btn.textContent = 'Testando...';
   out.textContent = 'Enviando pela sua instância Evolution/iFinZap...';
@@ -2756,12 +2881,23 @@ document.getElementById('testeEntregaBtn').addEventListener('click', async () =>
 
 async function atualizarEstadoWhats() {
   try {
+    preencherEvolution();
     const resp = await fetchAutenticado(`${API_BASE}/minha-whatsapp/status`);
     const data = await resp.json();
     const hint = document.getElementById('whatsappStatusHint');
     if (hint) hint.style.display = 'none';
     // Conexão real primeiro: número global conectado (PDN) aparece como conectado.
     if (data.conectado) { setBadgeWhats(true); mostrarAreaWhats('conectado'); pararPollQr(); return; }
+    if (data.canal === 'evolution') {
+      setBadgeWhats(false); mostrarAreaWhats(''); pararPollQr();
+      if (hint) {
+        const estados = { close: 'desconectada — clique em "Mostrar QR Code" no quadro do Evolution e leia com o celular', connecting: 'conectando...' };
+        const txt = data.estado ? (estados[data.estado] || data.estado) : ('o servidor não respondeu' + (data.erro ? ' (' + String(data.erro).replace(/[<>&]/g, '') + ')' : ''));
+        hint.innerHTML = '⚠️ Evolution: instância ' + txt + '.';
+        hint.style.display = 'block';
+      }
+      return;
+    }
     // Sem instância própria e não conectado → número gerido pela equipe (sem QR).
     if (!data.provisionado) { setBadgeWhats(false); mostrarAreaWhats('naoprov'); pararPollQr(); return; }
     // QR de leitura removido (não usamos mais): a conexão é feita colando o

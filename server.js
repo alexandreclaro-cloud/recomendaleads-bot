@@ -360,6 +360,79 @@ function tipoWppAtual() {
   return 'zapi';
 }
 
+// ============================================================
+// EVOLUTION API (servidor do iFinZap) — canal não-oficial, alternativa ao Z-API.
+// Credenciais POR EMPRESA (evolutionUrl/evolutionInstance/evolutionApikey, no
+// topo do doc). Empresa em modo 'evolution' NUNCA cai na Z-API global: sem
+// credencial, o envio falha e loga — não manda pelo número da PDN por engano.
+// O corpo do envio muda entre versões do Evolution (v2: {number,text}; v2.0
+// antigo: {number,textMessage:{text}}) — tenta o novo e, se o servidor recusar
+// o FORMATO (400), o antigo. Guarda qual funcionou por servidor.
+// ============================================================
+function evolutionDaEmpresa(empresa) {
+  if (!empresa || !empresa.evolutionUrl || !empresa.evolutionInstance || !empresa.evolutionApikey) return null;
+  return { url: String(empresa.evolutionUrl).trim().replace(/\/+$/, ''), instance: String(empresa.evolutionInstance).trim(), apikey: String(empresa.evolutionApikey).trim() };
+}
+function evolutionAtual() {
+  const ctx = tenantContext.getStore();
+  return evolutionDaEmpresa(ctx && ctx.empresa);
+}
+function evoHeaders(cfg) { return { 'Content-Type': 'application/json', apikey: cfg.apikey }; }
+function evoRota(cfg, rota) { return `${cfg.url}${rota}/${encodeURIComponent(cfg.instance)}`; }
+function idMensagemEvolution(r) {
+  try { const d = (r && r.data) || {}; return (d.key && d.key.id) || (d.message && d.message.key && d.message.key.id) || d.id || null; }
+  catch (e) { return null; }
+}
+const _evoFormatoAntigo = {}; // url do servidor → true se ele só aceita o formato v2.0
+async function evoPostComFormato(cfg, rota, novo, antigo) {
+  const opts = { headers: evoHeaders(cfg), timeout: 30000 };
+  if (_evoFormatoAntigo[cfg.url]) return axios.post(evoRota(cfg, rota), antigo, opts);
+  try {
+    return await axios.post(evoRota(cfg, rota), novo, opts);
+  } catch (e) {
+    if (!(e.response && e.response.status === 400)) throw e;
+    // 400 também pode ser "número não existe" — só marca o formato antigo se ELE funcionar.
+    const r = await axios.post(evoRota(cfg, rota), antigo, opts);
+    _evoFormatoAntigo[cfg.url] = true;
+    return r;
+  }
+}
+async function evoEnviarTexto(cfg, phone, text) {
+  const number = soDigitos(phone);
+  return evoPostComFormato(cfg, '/message/sendText', { number, text }, { number, textMessage: { text }, options: {} });
+}
+// mediatype: 'image' | 'video' | 'document'. `media` pode ser URL ou data URI.
+async function evoEnviarMidia(cfg, phone, mediatype, media, caption, fileName) {
+  const number = soDigitos(phone);
+  const d = dataUriParaBuffer(media);
+  const conteudo = d ? d.buffer.toString('base64') : media;
+  const extra = {};
+  if (d && d.mimetype) extra.mimetype = d.mimetype;
+  if (fileName) extra.fileName = fileName;
+  return evoPostComFormato(cfg, '/message/sendMedia',
+    { number, mediatype, media: conteudo, caption: caption || '', ...extra },
+    { number, mediaMessage: { mediatype, media: conteudo, caption: caption || '', ...extra }, options: {} });
+}
+async function evoEnviarAudio(cfg, phone, audio) {
+  const number = soDigitos(phone);
+  const d = dataUriParaBuffer(audio);
+  const conteudo = d ? d.buffer.toString('base64') : audio;
+  return evoPostComFormato(cfg, '/message/sendWhatsAppAudio', { number, audio: conteudo }, { number, audioMessage: { audio: conteudo }, options: {} });
+}
+// Estado da conexão: 'open' (conectado), 'close', 'connecting' — ou null se não respondeu.
+async function evoEstadoConexao(cfg) {
+  try {
+    const r = await axios.get(`${cfg.url}/instance/connectionState/${encodeURIComponent(cfg.instance)}`, { headers: evoHeaders(cfg), timeout: 10000 });
+    const d = r.data || {};
+    return { estado: (d.instance && d.instance.state) || d.state || null, bruto: d };
+  } catch (e) {
+    return { estado: null, erro: (e.response && (e.response.status + ' ' + JSON.stringify(e.response.data || '').slice(0, 200))) || e.message };
+  }
+}
+function semCredEvolution(onde) {
+  console.error(`[EVOLUTION] empresa=${empresaIdAtual()} está no modo Evolution SEM credenciais (URL/instância/apikey) — ${onde} NÃO enviado.`);
+}
+
 // Converte um data URI (data:...;base64,...) em Buffer; null se não for data URI.
 function dataUriParaBuffer(s) {
   const m = typeof s === 'string' && s.match(/^data:([^;]+);base64,(.+)$/);
@@ -1488,6 +1561,11 @@ async function getEmpresaById(empresaId) {
     // app (Phone Number ID/Token/WABA diferentes), então o App Secret também
     // precisa ser por empresa, nunca uma env var global (ver assinaturaMetaValida).
     oficialAppSecret: data.oficialAppSecret || null,
+    // Evolution (iFinZap) — ver evolutionDaEmpresa.
+    evolutionUrl: data.evolutionUrl || null,
+    evolutionInstance: data.evolutionInstance || null,
+    evolutionApikey: data.evolutionApikey || null,
+    evolutionWebhookToken: data.evolutionWebhookToken || null,
     // Templates oficiais: preferem o valor salvo na `configuracao` (editável no CRM,
     // junto de cada mensagem) e caem pro campo de topo (salvo no painel novo) — assim
     // dá pra configurar nos DOIS lugares sem quebrar quem já salvou no painel novo.
@@ -1788,6 +1866,16 @@ async function sendText(phone, message) {
       return { ok: true, via: 'oficial' };
     } catch (err) { const e = err.response?.data ? JSON.stringify(err.response.data) : err.message; console.error('Erro ao enviar texto (Oficial):', e); return { ok: false, via: 'oficial', erro: e }; }
   }
+  if (tipoWppAtual() === 'evolution') {
+    const cfg = evolutionAtual();
+    if (!cfg) { semCredEvolution('texto'); return { ok: false, via: 'evolution', erro: 'Evolution sem credenciais' }; }
+    try {
+      const r = await evoEnviarTexto(cfg, phone, message);
+      console.log(`[ENVIADO/evolution ${cfg.instance}] empresa=${empresaIdAtual()} para ${soDigitos(phone)}: ${message.slice(0, 40)}...`);
+      registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: message, messageId: idMensagemEvolution(r) });
+      return { ok: true, via: 'evolution' };
+    } catch (err) { const e = err.response?.data ? JSON.stringify(err.response.data) : err.message; console.error('Erro ao enviar texto (Evolution):', e); return { ok: false, via: 'evolution', erro: e }; }
+  }
   try {
     const cfg = zapiAtual();
     const destino = await resolverNumeroZapi(cfg, phone);
@@ -1862,6 +1950,13 @@ async function enviarSemLog(phone, message) {
         template: { name: template, language: { code: idioma }, components }
       }, { headers: metaHeaders(cfg) });
       registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: message, messageId: idMensagemMeta(r) });
+      return true;
+    }
+    if (tipoWppAtual() === 'evolution') {
+      const evo = evolutionAtual();
+      if (!evo) { semCredEvolution('aviso interno'); return false; }
+      const r = await evoEnviarTexto(evo, phone, message);
+      registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: message, messageId: idMensagemEvolution(r) });
       return true;
     }
     const cfg = zapiAtual();
@@ -2137,6 +2232,16 @@ async function sendImage(phone, imageUrl, caption) {
     } catch (err) { console.error('Erro ao enviar imagem (Oficial):', err.response?.data || err.message); }
     return;
   }
+  if (tipoWppAtual() === 'evolution') {
+    const cfg = evolutionAtual();
+    if (!cfg) return semCredEvolution('imagem');
+    try {
+      const r = await evoEnviarMidia(cfg, phone, 'image', imageUrl, caption);
+      console.log(`[IMAGEM ENVIADA/evolution] para ${phone}`);
+      registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: caption || '📷 Imagem', tipo: 'imagem', midiaUrl: urlParaRegistro(imageUrl), messageId: idMensagemEvolution(r) });
+    } catch (err) { console.error('Erro ao enviar imagem (Evolution):', err.response?.data || err.message); }
+    return;
+  }
   try {
     const cfg = zapiAtual();
     const respZ = await axios.post(`${zapiBaseUrl(cfg)}/send-image`, {
@@ -2164,6 +2269,17 @@ async function sendDocument(phone, base64OrUrl, fileName, extension) {
       console.log(`[DOCUMENTO ENVIADO/oficial] para ${phone}: ${nomeArq}`);
       registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: `📎 ${fileName || 'Documento'}`, tipo: 'documento', midiaUrl: urlParaRegistro(base64OrUrl), messageId: idMensagemMeta(r) });
     } catch (err) { console.error('Erro ao enviar documento (Oficial):', err.response?.data || err.message); }
+    return;
+  }
+  if (tipoWppAtual() === 'evolution') {
+    const cfg = evolutionAtual();
+    if (!cfg) return semCredEvolution('documento');
+    try {
+      const nomeArq = `${fileName || 'arquivo'}${extension && !String(fileName || '').toLowerCase().endsWith('.' + String(extension).toLowerCase()) ? '.' + extension : ''}`;
+      const r = await evoEnviarMidia(cfg, phone, 'document', base64OrUrl, '', nomeArq);
+      console.log(`[DOCUMENTO ENVIADO/evolution] para ${phone}: ${nomeArq}`);
+      registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: `📎 ${fileName || 'Documento'}`, tipo: 'documento', midiaUrl: urlParaRegistro(base64OrUrl), messageId: idMensagemEvolution(r) });
+    } catch (err) { console.error('Erro ao enviar documento (Evolution):', err.response?.data || err.message); }
     return;
   }
   try {
@@ -2196,6 +2312,16 @@ async function sendAudio(phone, audioUrl) {
     } catch (err) { console.error('Erro ao enviar áudio (Oficial):', err.response?.data || err.message); }
     return;
   }
+  if (tipoWppAtual() === 'evolution') {
+    const cfg = evolutionAtual();
+    if (!cfg) return semCredEvolution('áudio');
+    try {
+      const r = await evoEnviarAudio(cfg, phone, audioUrl);
+      console.log(`[AUDIO ENVIADO/evolution] para ${phone}`);
+      registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: '🎤 Áudio', tipo: 'audio', midiaUrl: urlParaRegistro(audioUrl), messageId: idMensagemEvolution(r) });
+    } catch (err) { console.error('Erro ao enviar áudio (Evolution):', err.response?.data || err.message); }
+    return;
+  }
   try {
     const cfg = zapiAtual();
     const respZ = await axios.post(`${zapiBaseUrl(cfg)}/send-audio`, { phone, audio: audioUrl }, { headers: zapiHeaders(cfg) });
@@ -2220,6 +2346,16 @@ async function sendVideo(phone, videoUrl, caption) {
       console.log(`[VIDEO ENVIADO/oficial] para ${phone}`);
       registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: caption || '🎬 Vídeo', tipo: 'video', midiaUrl: urlParaRegistro(videoUrl), messageId: idMensagemMeta(r) });
     } catch (err) { console.error('Erro ao enviar vídeo (Oficial):', err.response?.data || err.message); }
+    return;
+  }
+  if (tipoWppAtual() === 'evolution') {
+    const cfg = evolutionAtual();
+    if (!cfg) return semCredEvolution('vídeo');
+    try {
+      const r = await evoEnviarMidia(cfg, phone, 'video', videoUrl, caption);
+      console.log(`[VIDEO ENVIADO/evolution] para ${phone}`);
+      registrarMensagem({ empresaId: empresaIdAtual(), telefone: phone, direcao: 'out', texto: caption || '🎬 Vídeo', tipo: 'video', midiaUrl: urlParaRegistro(videoUrl), messageId: idMensagemEvolution(r) });
+    } catch (err) { console.error('Erro ao enviar vídeo (Evolution):', err.response?.data || err.message); }
     return;
   }
   try {
@@ -3183,6 +3319,8 @@ async function getNumeroConectado(empresa) {
   // 1) Fonte MAIS confiável: número que o webhook do Z-API informou (connectedPhone).
   const doWebhook = String((empresa && empresa.numeroConectado) || '').replace(/\D/g, '') || null;
   if (doWebhook) return doWebhook;
+  // Evolution: o número vem do webhook (campo `sender`) — nunca perguntar à Z-API.
+  if (empresa && empresa.whatsappTipo === 'evolution') return String((empresa && empresa.numeroWhatsapp) || '').replace(/\D/g, '') || null;
   const cache = _numeroConectadoCache[eid];
   if (cache && (Date.now() - cache.em) < 60 * 1000 && cache.numero) return cache.numero;
   const fallback = String((empresa && empresa.numeroWhatsapp) || '').replace(/\D/g, '') || null;
@@ -5745,6 +5883,123 @@ async function comWebhookOficial(req, res, empresaId) {
 app.post('/webhook-oficial/:empresaId', (req, res) => comWebhookOficial(req, res, req.params.empresaId));
 
 // ============================================================
+// WEBHOOK DO EVOLUTION — converte o payload do Evolution pro formato interno
+// (estilo Z-API) e entrega pro MESMO tratarWebhook. URL única por empresa, com
+// um token secreto na query (?t=) pra ninguém forjar mensagem só sabendo o id.
+// Eventos: messages.upsert (mensagem), messages.update (✓✓), connection.update.
+// ============================================================
+function evoDigitosDoJid(jid) { return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, ''); }
+function evoMensagemParaInterno(data) {
+  const key = data.key || {};
+  const jid = String(key.remoteJid || '');
+  if (!jid || jid.endsWith('@broadcast') || jid === 'status@broadcast') return null;
+  const base = { messageId: key.id || null, fromMe: !!key.fromMe, isGroup: jid.endsWith('@g.us'), senderName: data.pushName || null };
+  // WhatsApp novo pode mandar o contato como @lid (endereço interno, NÃO é o
+  // telefone) — o número real vem em senderPn/remoteJidAlt (ver o mesmo caso no Baileys).
+  let phone = evoDigitosDoJid(jid);
+  if (jid.endsWith('@lid')) {
+    phone = evoDigitosDoJid(key.senderPn || key.remoteJidAlt || data.senderPn || '');
+    if (!phone) { console.warn(`[WEBHOOK-EVOLUTION] mensagem de @lid sem número real (${jid}) — ignorada`); return null; }
+  }
+  base.phone = phone;
+  const m = data.message || {};
+  const txt = m.conversation
+    || (m.extendedTextMessage && m.extendedTextMessage.text)
+    || (m.buttonsResponseMessage && (m.buttonsResponseMessage.selectedDisplayText || m.buttonsResponseMessage.selectedButtonId))
+    || (m.listResponseMessage && (m.listResponseMessage.title || (m.listResponseMessage.singleSelectReply && m.listResponseMessage.singleSelectReply.selectedRowId)))
+    || (m.templateButtonReplyMessage && (m.templateButtonReplyMessage.selectedDisplayText || m.templateButtonReplyMessage.selectedId))
+    || null;
+  if (txt) { base.text = { message: txt }; return base; }
+  if (m.contactMessage) {
+    base.contact = { displayName: m.contactMessage.displayName || '', vCard: m.contactMessage.vcard || null };
+    return base;
+  }
+  if (m.contactsArrayMessage && Array.isArray(m.contactsArrayMessage.contacts)) {
+    base.contactArray = m.contactsArrayMessage.contacts.map(c => ({ displayName: c.displayName || '', vcard: c.vcard || null }));
+    return base;
+  }
+  if (m.locationMessage) {
+    const loc = m.locationMessage;
+    base.text = { message: `📍 ${loc.name || 'Localização compartilhada'}${loc.address ? ' — ' + loc.address : ''}\nhttps://www.google.com/maps?q=${loc.degreesLatitude},${loc.degreesLongitude}` };
+    return base;
+  }
+  const tiposMidia = { imageMessage: 'image', audioMessage: 'audio', videoMessage: 'video', documentMessage: 'document', documentWithCaptionMessage: 'document' };
+  for (const [k, tipo] of Object.entries(tiposMidia)) {
+    if (m[k]) {
+      const mm = m[k].message ? (m[k].message.documentMessage || {}) : m[k];
+      // Sem baixar a mídia por enquanto: entra na caixa de entrada só com o rótulo.
+      base.midia = { tipo, url: null, caption: mm.caption || mm.fileName || '' };
+      return base;
+    }
+  }
+  if (m.stickerMessage) { base.text = { message: '🌟 Figurinha' }; return base; }
+  if (m.reactionMessage) {
+    if (!m.reactionMessage.text) return null;
+    base.text = { message: `reagiu com ${m.reactionMessage.text}` };
+    return base;
+  }
+  return null;
+}
+
+async function comWebhookEvolution(req, res, empresaId) {
+  res.sendStatus(200); // responde rápido
+  try {
+    const empresa = await getEmpresaById(empresaId);
+    if (!empresa) { console.warn(`[WEBHOOK-EVOLUTION] empresaId desconhecido: ${empresaId}`); return; }
+    const token = String((req.query && req.query.t) || '');
+    if (!empresa.evolutionWebhookToken || token !== empresa.evolutionWebhookToken) {
+      console.warn(`[WEBHOOK-EVOLUTION] token inválido (empresa=${empresaId}) — ignorando`);
+      return;
+    }
+    const b = req.body || {};
+    if (b.instance && empresa.evolutionInstance && String(b.instance) !== String(empresa.evolutionInstance)) {
+      console.warn(`[WEBHOOK-EVOLUTION] instância não confere (${b.instance}) — ignorando`);
+      return;
+    }
+    if (empresa.whatsappTipo !== 'evolution') {
+      console.warn(`[WEBHOOK-EVOLUTION] empresa=${empresaId} não está no modo Evolution — ignorando`);
+      return;
+    }
+    const evento = String(b.event || (req.params && req.params.evento) || '').toLowerCase().replace(/_/g, '.').replace(/-/g, '.');
+    const itens = Array.isArray(b.data) ? b.data : [b.data || {}];
+    // Número conectado (dono da instância) vem em `sender`.
+    const numDono = evoDigitosDoJid(b.sender || '');
+    if (numDono) salvarNumeroConectado(empresa.id, numDono);
+
+    if (evento === 'messages.upsert') {
+      for (const data of itens) {
+        const interno = evoMensagemParaInterno(data || {});
+        if (!interno) continue;
+        console.log(`[WEBHOOK-EVOLUTION] empresa=${empresa.id} de=${interno.phone} fromMe=${interno.fromMe} tipo=${(data && data.messageType) || '?'}`);
+        const contexto = { empresa, empresaId: empresa.id, zapi: zapiDaEmpresa(empresa), oficial: oficialDaEmpresa(empresa) };
+        const fakeRes = { sendStatus() {}, status() { return this; }, json() {}, send() {} };
+        await tenantContext.run(contexto, () => tratarWebhook({ body: interno }, fakeRes));
+      }
+    } else if (evento === 'messages.update') {
+      const mapa = { SERVER_ACK: 'enviado', DELIVERY_ACK: 'entregue', READ: 'lido', PLAYED: 'lido', ERROR: 'falhou' };
+      for (const data of itens) {
+        const id = data && (data.keyId || (data.key && data.key.id));
+        const st = data && mapa[String(data.status || '').toUpperCase()];
+        if (id && st) await aplicarStatusMensagem(id, st, st === 'falhou' ? 'Erro no envio (Evolution)' : null);
+      }
+    } else if (evento === 'connection.update') {
+      const estado = itens[0] && itens[0].state;
+      console.log(`[WEBHOOK-EVOLUTION] empresa=${empresa.id} conexão=${estado}`);
+      if (estado === 'open' || estado === 'close') {
+        const agora = new Date().toISOString();
+        const patch = { conectado: estado === 'open', checadoEm: agora };
+        if (estado === 'close') patch.caiuEm = agora; else patch.caiuEm = null;
+        await EMPRESAS_COL().doc(empresa.id).set({ whatsappMonitor: patch }, { merge: true });
+      }
+    }
+  } catch (e) {
+    console.error('[WEBHOOK-EVOLUTION] erro:', e.message);
+  }
+}
+app.post('/webhook-evolution/:empresaId', (req, res) => comWebhookEvolution(req, res, req.params.empresaId));
+app.post('/webhook-evolution/:empresaId/:evento', (req, res) => comWebhookEvolution(req, res, req.params.empresaId));
+
+// ============================================================
 // WEBHOOK DO STRIPE — eventos de pagamento/assinatura
 // ============================================================
 async function gravarAssinatura(empresaId, dados) {
@@ -7257,6 +7512,19 @@ app.post('/minha-entrega/testar', exigirLoginEmpresa, exigirGestor, async (req, 
       return res.json({ ok: true, resultado: out });
     }
 
+    if (empresa.whatsappTipo === 'evolution') {
+      const evo = evolutionDaEmpresa(empresa);
+      const out = { canal: 'evolution', numeroOriginal: numero, numeroEnviado: numero, instanceId: evo && evo.instance };
+      if (!evo) return res.json({ ok: true, resultado: { ...out, aceitou: false, zapiResposta: 'Evolution sem credenciais salvas.' } });
+      try {
+        const r = await evoEnviarTexto(evo, numero, `🧪 Teste de entrega RecomendaLeads (Evolution) — ${new Date().toLocaleTimeString('pt-BR')}`);
+        out.httpStatus = r.status; out.zapiResposta = r.data; out.aceitou = true;
+      } catch (e) {
+        out.httpStatus = e.response?.status || 0; out.zapiResposta = e.response?.data || e.message; out.aceitou = false;
+      }
+      return res.json({ ok: true, resultado: out });
+    }
+
     const contexto = { empresa, empresaId: req.empresaLogin.id, zapi: zapiDaEmpresa(empresa) };
     const resultado = await tenantContext.run(contexto, async () => {
       const cfg = zapiAtual();
@@ -7466,6 +7734,12 @@ app.get('/minha-config', exigirLoginEmpresa, exigirEscopoOferta, async (req, res
     // whatsappTipo é campo de TOPO da empresa (não fica dentro de `configuracao`) —
     // o painel precisa dele pra saber que é oficial (ex.: mostrar "Disparo em massa").
     configuracao.whatsappTipo = req.empresaLogin.whatsappTipo || 'zapi';
+    configuracao.whatsappTipoAnterior = req.empresaLogin.whatsappTipoAnterior || null;
+    configuracao.evolutionUrl = req.empresaLogin.evolutionUrl || '';
+    configuracao.evolutionInstance = req.empresaLogin.evolutionInstance || '';
+    configuracao.evolutionApikeySalva = !!req.empresaLogin.evolutionApikey;
+    configuracao.evolutionWebhookUrl = req.empresaLogin.evolutionWebhookToken
+      ? `${urlBase(req)}/webhook-evolution/${req.empresaLogin.id}?t=${req.empresaLogin.evolutionWebhookToken}` : '';
     // Monitor de entrega (Oficial) — avisa o próprio cliente se a maioria das
     // mensagens está falhando agora (cobrança travada, template pausado etc.).
     configuracao.entregaMonitor = req.empresaLogin.entregaMonitor || null;
@@ -8200,9 +8474,11 @@ app.post('/minha-whatsapp', exigirLoginEmpresa, exigirGestor, async (req, res) =
 app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, async (req, res) => {
   try {
     let { url, instance, apikey, numero } = req.body || {};
-    url = String(url || '').trim().replace(/\/+$/, '');
-    instance = String(instance || '').trim();
-    apikey = String(apikey || '').trim();
+    // Campo vazio = usa o que já está salvo pra esta empresa.
+    const salvo = req.empresaLogin || {};
+    url = String(url || salvo.evolutionUrl || '').trim().replace(/\/+$/, '');
+    instance = String(instance || salvo.evolutionInstance || '').trim();
+    apikey = String(apikey || salvo.evolutionApikey || '').trim();
     const num = soDigitos(numero);
     if (!/^https?:\/\//i.test(url) || !instance || !apikey) {
       return res.status(400).json({ ok: false, erro: 'Preencha a URL (com https://), a instância e a apikey.' });
@@ -8221,8 +8497,8 @@ app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, async (req
 
     // Tenta o formato v2 documentado e, se der erro de formato (400), o alternativo.
     const formatos = [
-      { nome: 'textMessage.text', body: { number: num, textMessage: { text: texto } } },
-      { nome: 'text (topo)', body: { number: num, text: texto } }
+      { nome: 'text (topo)', body: { number: num, text: texto } },
+      { nome: 'textMessage.text', body: { number: num, textMessage: { text: texto } } }
     ];
     for (const f of formatos) {
       try {
@@ -8236,6 +8512,73 @@ app.post('/minha-evolution/testar', exigirLoginEmpresa, exigirGestor, async (req
     }
     out.aceitou = false;
     return res.json({ ok: true, resultado: out });
+  } catch (err) {
+    res.status(500).json({ ok: false, erro: err.message });
+  }
+});
+
+
+// Salva as credenciais do Evolution e passa a empresa pro modo 'evolution'.
+// apikey em branco = mantém a já salva. Confere a conexão antes de salvar.
+app.post('/minha-whatsapp/evolution', exigirLoginEmpresa, exigirGestor, exigirUsuarioSemOferta, async (req, res) => {
+  try {
+    const atual = req.empresaLogin || {};
+    const url = String((req.body && req.body.url) || atual.evolutionUrl || '').trim().replace(/\/+$/, '');
+    const instance = String((req.body && req.body.instance) || atual.evolutionInstance || '').trim();
+    const apikey = String((req.body && req.body.apikey) || atual.evolutionApikey || '').trim();
+    if (!/^https?:\/\//i.test(url) || !instance || !apikey) {
+      return res.status(400).json({ ok: false, erro: 'Preencha a URL do servidor (com https://), a instância e a apikey.' });
+    }
+    const cfg = { url, instance, apikey };
+    const st = await evoEstadoConexao(cfg);
+    if (!st.estado) {
+      return res.status(400).json({ ok: false, erro: `O servidor Evolution não respondeu com essas credenciais. Confira a URL, o nome da instância e a apikey. (${st.erro || 'sem resposta'})` });
+    }
+    const token = atual.evolutionWebhookToken || crypto.randomBytes(16).toString('hex');
+    const upd = { evolutionUrl: url, evolutionInstance: instance, evolutionApikey: apikey, evolutionWebhookToken: token, whatsappTipo: 'evolution' };
+    // Lembra o canal anterior pra o botão "Voltar ao canal anterior".
+    if (atual.whatsappTipo && atual.whatsappTipo !== 'evolution') upd.whatsappTipoAnterior = atual.whatsappTipo;
+    await EMPRESAS_COL().doc(req.empresaLogin.id).set(upd, { merge: true });
+    try { delete _numeroConectadoCache[req.empresaLogin.id]; } catch (e) {}
+    res.json({ ok: true, estado: st.estado, webhookUrl: `${urlBase(req)}/webhook-evolution/${req.empresaLogin.id}?t=${token}` });
+  } catch (err) {
+    res.status(500).json({ ok: false, erro: err.message });
+  }
+});
+
+// Aponta o webhook da instância pro RecomendaLeads. ⚠️ O Evolution tem 1 webhook
+// por instância — se a instância também é usada por outro sistema (ex.: o próprio
+// iFinZap), ele deixa de receber as mensagens. Por isso é um botão separado.
+app.post('/minha-whatsapp/evolution/webhook', exigirLoginEmpresa, exigirGestor, exigirUsuarioSemOferta, async (req, res) => {
+  try {
+    const empresa = await getEmpresaById(req.empresaLogin.id);
+    const cfg = evolutionDaEmpresa(empresa);
+    if (!cfg || !empresa.evolutionWebhookToken) return res.status(400).json({ ok: false, erro: 'Salve as credenciais do Evolution primeiro.' });
+    const url = `${urlBase(req)}/webhook-evolution/${empresa.id}?t=${empresa.evolutionWebhookToken}`;
+    const events = ['MESSAGES_UPSERT', 'MESSAGES_UPDATE', 'CONNECTION_UPDATE'];
+    const opts = { headers: evoHeaders(cfg), timeout: 15000 };
+    const rota = `${cfg.url}/webhook/set/${encodeURIComponent(cfg.instance)}`;
+    try {
+      const r = await axios.post(rota, { webhook: { enabled: true, url, webhookByEvents: false, webhookBase64: false, events } }, opts);
+      return res.json({ ok: true, webhookUrl: url, resposta: r.data });
+    } catch (e) {
+      if (!(e.response && e.response.status === 400)) throw e;
+      const r = await axios.post(rota, { enabled: true, url, webhook_by_events: false, webhook_base64: false, events }, opts);
+      return res.json({ ok: true, webhookUrl: url, resposta: r.data });
+    }
+  } catch (err) {
+    res.status(500).json({ ok: false, erro: (err.response && JSON.stringify(err.response.data || '').slice(0, 300)) || err.message });
+  }
+});
+
+// Sai do Evolution e volta pro canal que a empresa usava antes (Oficial/Z-API).
+// Não apaga as credenciais — dá pra religar depois só clicando em salvar.
+app.post('/minha-whatsapp/evolution/desligar', exigirLoginEmpresa, exigirGestor, exigirUsuarioSemOferta, async (req, res) => {
+  try {
+    const voltarPara = req.empresaLogin.whatsappTipoAnterior || 'zapi';
+    await EMPRESAS_COL().doc(req.empresaLogin.id).set({ whatsappTipo: voltarPara }, { merge: true });
+    try { delete _numeroConectadoCache[req.empresaLogin.id]; } catch (e) {}
+    res.json({ ok: true, whatsappTipo: voltarPara });
   } catch (err) {
     res.status(500).json({ ok: false, erro: err.message });
   }
@@ -8323,6 +8666,12 @@ app.get('/minha-whatsapp/status', exigirLoginEmpresa, async (req, res) => {
       return res.json({ ok: true, provisionado: false, conectado: false, canal: 'oficial', erro: e.message });
     }
   }
+  if (req.empresaLogin.whatsappTipo === 'evolution') {
+    const cfg = evolutionDaEmpresa(req.empresaLogin);
+    if (!cfg) return res.json({ ok: true, provisionado: false, conectado: false, canal: 'evolution', erro: 'Evolution sem credenciais salvas.' });
+    const st = await evoEstadoConexao(cfg);
+    return res.json({ ok: true, provisionado: true, conectado: st.estado === 'open', canal: 'evolution', estado: st.estado, erro: st.estado ? null : st.erro });
+  }
   // Instância própria da empresa ou, na falta dela, a Z-API global (caso PDN).
   // `provisionado` só é true quando a empresa tem instância PRÓPRIA — assim o
   // painel oferece o QR apenas para quem realmente pode escanear; quem roda no
@@ -8341,6 +8690,21 @@ app.get('/minha-whatsapp/status', exigirLoginEmpresa, async (req, res) => {
 });
 
 app.get('/minha-whatsapp/qr', exigirLoginEmpresa, async (req, res) => {
+  if (req.empresaLogin.whatsappTipo === 'evolution') {
+    const evo = evolutionDaEmpresa(req.empresaLogin);
+    if (!evo) return res.json({ ok: false, erro: 'Salve as credenciais do Evolution primeiro.' });
+    try {
+      const st = await evoEstadoConexao(evo);
+      if (st.estado === 'open') return res.json({ ok: true, conectado: true });
+      const r = await axios.get(`${evo.url}/instance/connect/${encodeURIComponent(evo.instance)}`, { headers: evoHeaders(evo), timeout: 15000 });
+      const d = r.data || {};
+      const qr = d.base64 || (d.qrcode && d.qrcode.base64) || null;
+      if (qr) return res.json({ ok: true, qr: qr.startsWith('data:') ? qr : `data:image/png;base64,${qr}` });
+      return res.json({ ok: false, erro: 'O Evolution não devolveu QR Code agora. Tente de novo em instantes.' });
+    } catch (e) {
+      return res.json({ ok: false, erro: (e.response && JSON.stringify(e.response.data || '').slice(0, 200)) || e.message });
+    }
+  }
   const cfg = zapiCfgDaEmpresaLogin(req.empresaLogin);
   if (!cfg) return res.json({ ok: false, provisionado: false, erro: 'WhatsApp ainda não provisionado para esta conta.' });
   try {
@@ -10196,7 +10560,7 @@ app.get('/admin/empresas', exigirAdmin, async (req, res) => {
         zapiInstanceId: data.zapiInstanceId || null,
         zapiToken: data.zapiToken || null,
         zapiClientToken: data.zapiClientToken || null,
-        whatsappProvisionado: !!(data.zapiInstanceId && data.zapiToken),
+        whatsappProvisionado: data.whatsappTipo === 'evolution' ? !!(data.evolutionUrl && data.evolutionInstance && data.evolutionApikey) : !!(data.zapiInstanceId && data.zapiToken),
         whatsappMonitor: data.whatsappMonitor || null,
         entregaMonitor: data.entregaMonitor || null,
         whatsappTipo: data.whatsappTipo || 'zapi',
@@ -12764,9 +13128,17 @@ async function monitorarConexoes() {
     const snap = await EMPRESAS_COL().get();
     for (const doc of snap.docs) {
       const empresa = { id: doc.id, ...doc.data() };
-      // Só monitora quem tem instância Z-API PRÓPRIA (número em preparação/global fica de fora).
-      if (!empresa.zapiInstanceId || !empresa.zapiToken || empresa.whatsappTipo === 'oficial') continue;
-      const conectado = await checarConexaoZapi(empresa);
+      let conectado;
+      if (empresa.whatsappTipo === 'evolution') {
+        const evo = evolutionDaEmpresa(empresa);
+        if (!evo) continue;
+        const st = await evoEstadoConexao(evo);
+        conectado = st.estado === 'open';
+      } else {
+        // Só monitora quem tem instância Z-API PRÓPRIA (número em preparação/global fica de fora).
+        if (!empresa.zapiInstanceId || !empresa.zapiToken || empresa.whatsappTipo === 'oficial') continue;
+        conectado = await checarConexaoZapi(empresa);
+      }
       if (conectado === null) continue;
       const agora = new Date().toISOString();
       const mon = empresa.whatsappMonitor || {};
