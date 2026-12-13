@@ -3998,7 +3998,15 @@ async function iniciarConversaRecomendado(contato, nomeRecomendador, vendedorNom
     empresa: empresa.nome
   };
 
-  const mensagemInicial = substituirVariaveis(escolherSaudacaoRecomendado(empresa), variaveis);
+  // Sem vendedor (empresa sem equipe), "Aqui é a {vendedor}, do {empresa}"
+  // saía com o {vendedor} cru pro cliente — vira "Aqui é do {empresa}".
+  let saudacao = escolherSaudacaoRecomendado(empresa);
+  if (!vendedorNome) {
+    saudacao = saudacao
+      .replace(/(Aqui é|Sou)\s+(?:a |o )?\{vendedor\},?\s+(da|do|de)\s+/gi, '$1 $2 ')
+      .replace(/\{vendedor\}/g, empresa.nome || '');
+  }
+  const mensagemInicial = substituirVariaveis(saudacao, variaveis);
   // No modo OFICIAL, a primeira mensagem ao recomendado (que nunca te chamou)
   // precisa ser um TEMPLATE aprovado pela Meta. Params na ordem:
   // {{1}}=nome do recomendado, {{2}}=quem recomendou, {{3}}=vendedor.
