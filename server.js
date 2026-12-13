@@ -8809,6 +8809,32 @@ app.get('/minha-conversas', exigirLoginEmpresa, async (req, res) => {
   }
 });
 
+// Alarme de atendimento (CRM/Configurar): lê SÓ as conversas que pediram
+// atendente, em vez da lista inteira a cada poucos segundos — a lista inteira
+// em polling estourava a cota diária de leituras do Firestore.
+app.get('/minha-conversas/pendentes', exigirLoginEmpresa, async (req, res) => {
+  try {
+    const snap = await CONVERSAS_COL()
+      .where('empresaId', '==', req.empresaLogin.id)
+      .where('precisaAtendente', '==', true)
+      .get();
+    let conversas = [];
+    snap.forEach(d => conversas.push({ id: d.id, ...d.data() }));
+    const ofertaFiltro = (req.usuario && req.usuario.ofertaId) || null;
+    if (ofertaFiltro) conversas = conversas.filter(c => c.ofertaId === ofertaFiltro);
+    if (req.papel !== 'gestor' && req.usuario) {
+      conversas = conversas.filter(c => {
+        if (c.atendenteId) return c.atendenteId === req.usuario.id;
+        if (c.atendenteAtribuidoId) return c.atendenteAtribuidoId === req.usuario.id;
+        return true;
+      });
+    }
+    res.json({ ok: true, conversas: conversas.map(c => ({ telefone: c.telefone, precisaAtendente: true, atendenteAtribuidoId: c.atendenteAtribuidoId || null })) });
+  } catch (err) {
+    res.status(500).json({ ok: false, erro: err.message });
+  }
+});
+
 // Filtro "por campanha" em Conversas — deixa ver só as conversas que vieram de
 // UM disparo em massa específico (mesmo template/script), em vez de tudo
 // misturado. Lista leve (sem os contatos) pra popular o seletor; qualquer

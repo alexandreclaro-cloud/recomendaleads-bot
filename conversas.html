@@ -1467,8 +1467,10 @@ if (EH_GESTOR_CONV) {
 
 icons();
 carregarConversas();
-setInterval(carregarConversas, 6000);
-setInterval(() => { if (atual) carregarMensagens(false); }, 4000);
+// Atualiza só com a aba visível — aba esquecida aberta lia o banco sem parar.
+setInterval(() => { if (!document.hidden) carregarConversas(); }, 10000);
+setInterval(() => { if (atual && !document.hidden) carregarMensagens(false); }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { carregarConversas(); if (atual) carregarMensagens(false); } });
 </script>
 </body>
 </html>

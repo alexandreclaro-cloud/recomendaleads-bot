@@ -4948,7 +4948,7 @@ if (location.hash === '#config' && EH_GESTOR) {
         const d = await r.json();
         meuId = (d.ok && d.id) || '_sem_id_';
       }
-      const r2 = await fetchAutenticado(`${API_BASE}/minha-conversas`);
+      const r2 = await fetchAutenticado(`${API_BASE}/minha-conversas/pendentes`);
       const d2 = await r2.json();
       if (!d2.ok) return;
       const pendentes = (d2.conversas || []).filter(c => c.precisaAtendente && (!c.atendenteAtribuidoId || c.atendenteAtribuidoId === meuId));
@@ -4960,7 +4960,7 @@ if (location.hash === '#config' && EH_GESTOR) {
     } catch (e) {}
   }
   checarAtendimentoPendente();
-  setInterval(checarAtendimentoPendente, 6000);
+  setInterval(checarAtendimentoPendente, 15000);
 })();
 </script>
 </body>
