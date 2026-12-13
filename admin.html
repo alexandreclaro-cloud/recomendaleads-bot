@@ -688,7 +688,7 @@ document.getElementById('demoClienteBtn').addEventListener('click', mostrarDemoC
 // Demonstração por nicho — cards grandes com QR Code, igual o painel da
 // empresa, mas lendo direto da matriz (só leitura, GET /admin/vendedor/
 // nichos-demo) — não precisa de nenhuma empresa de demo separada.
-const NICHOS_EMOJI = { barbearia: '💈', cabeleireiro: '💇', dentista: '🦷', estetica: '✨', 'pet-shop': '🐶', restaurante: '🍽️' };
+const NICHOS_EMOJI = { barbearia: '💈', cabeleireiro: '💇', dentista: '🦷', estetica: '✨', 'pet-shop': '🐶', restaurante: '🍽️', academia: '🏋️' };
 function emojiNicho(slug) { return NICHOS_EMOJI[slug] || '🎯'; }
 function codigoNicho(slug) {
   let h = 0; const s = String(slug || '');
