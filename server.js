@@ -1734,6 +1734,67 @@ async function metaUploadMedia(cfg, buffer, mimetype, filename) {
 // Caminho INVERSO: baixa uma mídia que o CLIENTE mandou pra gente (foto, áudio,
 // vídeo, documento) e sobe pro nosso Storage — pra guardar um link permanente
 // (o link que a Meta dá expira em minutos) e o painel conseguir exibir depois.
+// ============================================================
+// ARQUIVOS NO PRÓPRIO BANCO (substitui o Firebase Storage)
+// O Storage do projeto antigo ficou bloqueado (cobrança inadimplente) e o
+// projeto novo não tem Storage sem plano pago. Guardamos o arquivo no
+// Firestore em pedaços de ~700KB (limite de 1MB por documento) e o site
+// entrega por /arquivo/:id/:nome. O id é aleatório (link não adivinhável,
+// igual era o link assinado do Storage).
+// ============================================================
+const ARQUIVOS_COL = () => db.collection('arquivos');
+const ARQUIVOS_PARTES_COL = () => db.collection('arquivos_partes');
+const TAM_PARTE_ARQUIVO = 700 * 1024;
+async function salvarArquivo(nomeArquivo, buffer, mimetype) {
+  const base = process.env.APP_BASE_URL || 'https://www.recomendaleads.com.br';
+  const ref = ARQUIVOS_COL().doc();
+  const partes = Math.max(1, Math.ceil(buffer.length / TAM_PARTE_ARQUIVO));
+  for (let i = 0; i < partes; i++) {
+    await ARQUIVOS_PARTES_COL().doc(`${ref.id}_${i}`).set({
+      arquivoId: ref.id, indice: i,
+      dados: buffer.subarray(i * TAM_PARTE_ARQUIVO, (i + 1) * TAM_PARTE_ARQUIVO)
+    });
+  }
+  await ref.set({ nome: nomeArquivo, mimetype: mimetype || 'application/octet-stream', tamanho: buffer.length, partes, criadoEm: new Date().toISOString() });
+  const nomeUrl = encodeURIComponent(String(nomeArquivo).split('/').pop().replace(/[^\w.\-]/g, '_'));
+  return `${base}/arquivo/${ref.id}/${nomeUrl}`;
+}
+// Cache em memória pra não reler o banco a cada vez que o WhatsApp/painel
+// busca a mesma imagem (cota de leituras).
+const _cacheArquivos = new Map();
+let _cacheArquivosBytes = 0;
+app.get('/arquivo/:id/:nome?', async (req, res) => {
+  try {
+    const id = String(req.params.id || '');
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return res.status(404).end();
+    let item = _cacheArquivos.get(id);
+    if (!item) {
+      const meta = await ARQUIVOS_COL().doc(id).get();
+      if (!meta.exists) return res.status(404).end();
+      const m = meta.data();
+      const bufs = [];
+      for (let i = 0; i < (m.partes || 1); i++) {
+        const p = await ARQUIVOS_PARTES_COL().doc(`${id}_${i}`).get();
+        if (!p.exists) return res.status(404).end();
+        bufs.push(Buffer.from(p.data().dados));
+      }
+      item = { mimetype: m.mimetype, buf: Buffer.concat(bufs) };
+      _cacheArquivos.set(id, item);
+      _cacheArquivosBytes += item.buf.length;
+      while (_cacheArquivosBytes > 80 * 1024 * 1024 && _cacheArquivos.size > 1) {
+        const [k, v] = _cacheArquivos.entries().next().value;
+        _cacheArquivos.delete(k); _cacheArquivosBytes -= v.buf.length;
+      }
+    }
+    res.set('Content-Type', item.mimetype);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.send(item.buf);
+  } catch (e) {
+    console.error('[ARQUIVO] erro ao servir:', e.message);
+    res.status(500).end();
+  }
+});
+
 async function baixarMidiaMetaEUpload(cfg, mediaId, empresaId) {
   try {
     const info = await axios.get(`https://graph.facebook.com/${META_GRAPH_VERSION}/${mediaId}`, {
@@ -1746,10 +1807,7 @@ async function baixarMidiaMetaEUpload(cfg, mediaId, empresaId) {
     });
     const ext = (mime_type || '').split('/')[1]?.split(';')[0] || 'bin';
     const nomeArquivo = `conversas-recebidas/${empresaId}/${Date.now()}_${mediaId}.${ext}`;
-    const bucket = admin.storage().bucket();
-    const fileRef = bucket.file(nomeArquivo);
-    await fileRef.save(Buffer.from(resp.data), { metadata: { contentType: mime_type || 'application/octet-stream' } });
-    const [urlPermanente] = await fileRef.getSignedUrl({ action: 'read', expires: '01-01-2125' });
+    const urlPermanente = await salvarArquivo(nomeArquivo, Buffer.from(resp.data), mime_type || 'application/octet-stream');
     return { url: urlPermanente, mimetype: mime_type };
   } catch (e) {
     console.warn('[MIDIA-RECEBIDA] falha ao baixar da Meta:', e.response ? JSON.stringify(e.response.data).slice(0, 160) : e.message);
@@ -1770,10 +1828,7 @@ async function baixarMidiaZapiEUpload(urlOrigem, empresaId, mimetypeSugerido) {
     const mimetype = resp.headers['content-type'] || mimetypeSugerido || 'application/octet-stream';
     const ext = (mimetype || '').split('/')[1]?.split(';')[0] || 'bin';
     const nomeArquivo = `conversas-recebidas/${empresaId}/${Date.now()}_zapi.${ext}`;
-    const bucket = admin.storage().bucket();
-    const fileRef = bucket.file(nomeArquivo);
-    await fileRef.save(Buffer.from(resp.data), { metadata: { contentType: mimetype } });
-    const [urlPermanente] = await fileRef.getSignedUrl({ action: 'read', expires: '01-01-2125' });
+    const urlPermanente = await salvarArquivo(nomeArquivo, Buffer.from(resp.data), mimetype);
     return { url: urlPermanente, mimetype };
   } catch (e) {
     console.warn('[MIDIA-RECEBIDA] falha ao baixar da Z-API:', e.response ? JSON.stringify(e.response.data).slice(0, 160) : e.message);
@@ -12346,17 +12401,7 @@ app.post('/upload-arquivo', exigirLoginEmpresa, exigirGestor, uploadMiddleware.s
     const timestamp = Date.now();
     const nomeArquivo = `vouchers/${empresaId}/${timestamp}_${req.file.originalname.replace(/\s+/g, '_')}`;
 
-    const bucket = admin.storage().bucket();
-    const fileRef = bucket.file(nomeArquivo);
-
-    await fileRef.save(req.file.buffer, {
-      metadata: { contentType: req.file.mimetype }
-    });
-
-    const [url] = await fileRef.getSignedUrl({
-      action: 'read',
-      expires: '01-01-2125'
-    });
+    const url = await salvarArquivo(nomeArquivo, req.file.buffer, req.file.mimetype);
 
     res.json({ ok: true, url });
   } catch (err) {
@@ -12390,10 +12435,7 @@ app.post('/minha-conversas/upload', exigirLoginEmpresa, uploadChatMiddleware.sin
     const empresaId = req.empresaLogin.id;
     const timestamp = Date.now();
     const nomeArquivo = `conversas/${empresaId}/${timestamp}_${req.file.originalname.replace(/\s+/g, '_')}`;
-    const bucket = admin.storage().bucket();
-    const fileRef = bucket.file(nomeArquivo);
-    await fileRef.save(req.file.buffer, { metadata: { contentType: req.file.mimetype } });
-    const [url] = await fileRef.getSignedUrl({ action: 'read', expires: '01-01-2125' });
+    const url = await salvarArquivo(nomeArquivo, req.file.buffer, req.file.mimetype);
     res.json({ ok: true, url, mimetype: req.file.mimetype, originalname: req.file.originalname });
   } catch (err) {
     console.error('Erro ao fazer upload (conversas):', err.message);
