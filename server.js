@@ -5395,6 +5395,23 @@ async function tratarWebhook(req, res) {
       return res.sendStatus(200);
     }
 
+    // Números de teste do Alexandre: cada leitura de QR (frase do presente ou
+    // código de nicho #xxxx) começa a conversa do ZERO — sem isso, restos de
+    // testes anteriores (sessão de cliente/recomendado, lembretes) confundiam
+    // o robô. Só na frase de entrada, nunca no meio da conversa.
+    if (ehNumeroTesteLivre(telefone) && (/quero meu presente/i.test(texto) || detectarNichoDemo(texto, empGatilho))) {
+      try { await SESSOES_COL().doc(chaveSessao(telefone)).delete(); } catch (e) {}
+      try { await SESSOES_RECOMENDADO_COL().doc(chaveSessao(telefone)).delete(); } catch (e) {}
+      try {
+        const pend = await AGENDAMENTOS_COL().where('status', '==', 'pendente').get();
+        const tel = String(telefone).replace(/\D/g, '');
+        for (const d of pend.docs) {
+          if (JSON.stringify(d.data()).includes(tel)) await d.ref.update({ status: 'cancelado' });
+        }
+      } catch (e) {}
+      console.log(`[TESTE] ${telefone}: conversa zerada ao ler o QR`);
+    }
+
     const sessaoExistenteSnap = await SESSOES_COL().doc(chaveSessao(telefone)).get();
     const sessaoExiste = sessaoExistenteSnap.exists;
     const sessaoClienteEtapa = sessaoExiste ? sessaoExistenteSnap.data().etapa : null;
