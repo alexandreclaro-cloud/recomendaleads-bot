@@ -4158,6 +4158,10 @@ async function enviarPremioRecomendado(telefone, sessao, empresa) {
     await enviarVoucher(telefone, presenteRec.arquivo, presenteRec.premio || '', presenteRec.premio || 'presente');
     // Respiro pra a imagem chegar ANTES do link/texto (mídia demora a ser entregue).
     await new Promise(r => setTimeout(r, 2500));
+  } else if (presenteRec.premio && !(presenteRec.texto && presenteRec.texto.trim())) {
+    // Sem imagem cadastrada (ex.: nicho novo ainda sem arte), o amigo ficava
+    // sem saber QUAL era o presente e já recebia "E aí, gostou?". Manda o texto.
+    await sendText(telefone, `🎁 *${String(presenteRec.premio).trim()}*`);
   }
 
   if (presenteRec.link) {
